@@ -258,6 +258,10 @@ case "${RUNNER_OS:-$(uname -s)}" in
   macOS|Darwin) FAMILY=macos ;; Windows|MINGW*|MSYS*) FAMILY=windows ;; *) FAMILY=linux ;;
 esac
 export PB_OUT="$WORK/out" PB_WORK="$WORK/scratch"; mkdir -p "$PB_OUT" "$PB_WORK"
+# xcode-27 runner guard: the iOS 27 SDK must be there, or the build would silently use an older one.
+if [ "$FAMILY" = macos ] && grep -q '"os": *"xcode-27"' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null; then
+  xcodebuild -showsdks | grep -q iphoneos27 || fail "xcode-27 runner has no iphoneos27 SDK" 3
+fi
 RECIPE=".public-builder/$FAMILY.sh"
 RELEASE_ENV=(); [ "$RELEASE" = yes ] && RELEASE_ENV=(PB_RELEASE=1)
 [ -n "$MODE" ] && RELEASE_ENV+=(PB_MODE="$MODE")
