@@ -361,13 +361,16 @@ TIMED_OUT=
 # outputs, the public line) still runs.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) RWIN=1 ;; *) RWIN= ;; esac
 limited() {
-  local limit=$1 dir=$2 start=$SECONDS pid wp out=
+  local limit=$1 dir=$2 start=$SECONDS pid wp out= warned=0
   shift 2
   [ -n "$RWIN" ] || set -m          # unix: the command leads its own process group, so one kill reaches its tree
   ( cd "$dir" && exec "$@" ) </dev/null &
   pid=$!
   [ -n "$RWIN" ] || set +m
   while kill -0 "$pid" 2>/dev/null; do
+    if [ "$warned" = 0 ] && [ "$limit" -gt 1800 ] && [ $((SECONDS - start)) -ge 1800 ]; then
+      warned=1; echo "== WARN: still running after 1800s (30m); cutoff at ${limit}s"
+    fi
     if [ $((SECONDS - start)) -ge "$limit" ]; then
       out=$limit; echo "== TIMED OUT after ${limit}s: ending its process tree"
       if [ -n "$RWIN" ]; then
