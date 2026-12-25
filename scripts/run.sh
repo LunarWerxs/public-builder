@@ -241,15 +241,19 @@ fi
 # throwaway checkout's index, so the gate's copy and every later `git submodule update` in a recipe keep the tip.
 # Only the tip is cloned (one commit), like the main checkout: MaterialBase's whole history is over 100 MB. The clone
 # names the branch (`submodule update --remote --depth 1` cannot find a branch other than the default one), then its
-# .git moves under .git/modules as `submodule update` would leave it.
+# .git moves under .git/modules as `submodule update` would leave it. A failed clone is tried once more, as
+# `submodule update` does. The commit the repo records comes too (its files only): a recipe that goes back to it
+# (ConnectionsNext's does) finds it there, where a shallow clone would make it download the whole history after all.
 if [ "$CODE" = 0 ] && [ -f "$SRC/.gitmodules" ]; then
   while read -r key branch; do
     [ -n "$branch" ] || continue
     name=${key#submodule.}; name=${name%.branch}
     path=$(git -C "$SRC" config -f .gitmodules --get "submodule.$name.path") || continue
-    if git -C "$SRC" submodule init -q -- "$path" \
-      && git clone -q --depth 1 --branch "$branch" "$(git -C "$SRC" config --get "submodule.$name.url")" "$SRC/$path" \
+    if git -C "$SRC" submodule init -q -- "$path" && url=$(git -C "$SRC" config --get "submodule.$name.url") \
+      && { git clone -q --depth 1 --branch "$branch" "$url" "$SRC/$path" || git clone -q --depth 1 --branch "$branch" "$url" "$SRC/$path"; } \
       && git -C "$SRC" submodule absorbgitdirs -- "$path" && git -C "$SRC" add -- "$path"; then
+      pin=$(git -C "$SRC" rev-parse -q --verify "HEAD:$path") && ! git -C "$SRC/$path" cat-file -e "$pin" 2>/dev/null \
+        && { git -C "$SRC/$path" fetch -q --depth 1 origin "$pin" || echo "== submodule $path: its recorded commit ${pin:0:12} was not fetched"; }
       echo "== submodule $path follows $branch at $(git -C "$SRC/$path" rev-parse --short=12 HEAD)"
     else
       fail "submodule $path could not follow $branch" 3; break
