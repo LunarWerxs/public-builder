@@ -128,7 +128,7 @@ def install(folder, needed=True):
         return
     installed.add(folder)
     for sub in submodules(folder):
-        must(["git", "submodule", "update", "--init", "--recursive", sub])
+        must(["git", "submodule", "update", "--init", "--recursive", "--depth", "1", sub])
         install(os.path.join(ROOT, sub), needed)
     if exists(folder, "bun.lock") or exists(folder, "bun.lockb"):
         ensure_bun()
@@ -197,8 +197,8 @@ def main():
     # second step's install of every folder) would otherwise run without it. A failure is said and the steps still run:
     # one that needs the folder then fails on its own, by name.
     if exists(ROOT, ".gitmodules"):
-        say("== gate setup: git submodule update --init --recursive")
-        code = run(["git", "submodule", "update", "--init", "--recursive"])
+        say("== gate setup: git submodule update --init --recursive --depth 1")
+        code = run(["git", "submodule", "update", "--init", "--recursive", "--depth", "1"])
         if code:
             say("!! gate setup: submodules exit %d, carrying on" % code)
     for i, step in enumerate(steps):

@@ -239,12 +239,17 @@ fi
 # A submodule whose .gitmodules entry names a branch follows that branch's tip, never the commit the repo records (the
 # owner, 2026-12-10: no Buddy app stays on a pinned MaterialBase). It is checked out at the tip and staged in this
 # throwaway checkout's index, so the gate's copy and every later `git submodule update` in a recipe keep the tip.
+# Only the tip is cloned (one commit), like the main checkout: MaterialBase's whole history is over 100 MB. The clone
+# names the branch (`submodule update --remote --depth 1` cannot find a branch other than the default one), then its
+# .git moves under .git/modules as `submodule update` would leave it.
 if [ "$CODE" = 0 ] && [ -f "$SRC/.gitmodules" ]; then
   while read -r key branch; do
     [ -n "$branch" ] || continue
     name=${key#submodule.}; name=${name%.branch}
     path=$(git -C "$SRC" config -f .gitmodules --get "submodule.$name.path") || continue
-    if git -C "$SRC" submodule update -q --init --remote -- "$path" && git -C "$SRC" add -- "$path"; then
+    if git -C "$SRC" submodule init -q -- "$path" \
+      && git clone -q --depth 1 --branch "$branch" "$(git -C "$SRC" config --get "submodule.$name.url")" "$SRC/$path" \
+      && git -C "$SRC" submodule absorbgitdirs -- "$path" && git -C "$SRC" add -- "$path"; then
       echo "== submodule $path follows $branch at $(git -C "$SRC/$path" rev-parse --short=12 HEAD)"
     else
       fail "submodule $path could not follow $branch" 3; break
