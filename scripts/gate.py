@@ -3,8 +3,9 @@
 # runner before the recipe when the dispatch asked for it (input gate=true; MicroCI's ci_run). run.sh calls this with a
 # throwaway copy of the checkout, so nothing the gate installs or writes reaches the recipe's tree. A fresh runner has
 # no packages, so they are installed first: a package-manager step's folder before it, and from the second step on every
-# package folder of the repository, as the owner's checkout has them (a plain `node script` loads them too). The first
-# step goes before that, since in many repositories it fetches shared files. Exit 0: every step passed (or no gate).
+# package folder of the repository, as the owner's checkout has them (a plain `node script` loads them too; a step that
+# only parses, such as bash -n, does not ask for them). The first step goes before that, since in many repositories it
+# fetches shared files. Exit 0: every step passed (or no gate).
 import json
 import os
 import platform
@@ -154,6 +155,13 @@ def install_all():
             install(folder, False)
 
 
+# A step that only parses its file (bash -n, sh -n, node --check) loads no package, so it needs none installed: a gate
+# made of these costs seconds, not every folder's install (18 s on Linux, 2 minutes on Windows).
+def parses_only(step):
+    tool = os.path.splitext(os.path.basename(step[0]))[0].lower()
+    return len(step) > 1 and ((tool in ("bash", "sh") and step[1] == "-n") or (tool == "node" and step[1] == "--check"))
+
+
 # What a step needs before it runs: a package manager's step gets its folder's packages (--prefix, --cwd or the root).
 def prepare(step):
     tool = os.path.splitext(os.path.basename(step[0]))[0].lower()
@@ -203,7 +211,7 @@ def main():
             say("!! gate setup: submodules exit %d, carrying on" % code)
     for i, step in enumerate(steps):
         prepare(step)
-        if i == 1:
+        if i >= 1 and not parses_only(step):
             install_all()
         line = " ".join(step)
         say("== gate: " + line)

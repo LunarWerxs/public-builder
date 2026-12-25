@@ -32,7 +32,7 @@ at <commit>`. Every Buddy app's `house-app/materialbase` does this (MaterialBase
 
 Opt-in options (a run that asks for none behaves exactly as above):
 * `gate` on (MicroCI's `ci_run` always sends it): before the recipe, `scripts/gate.py` runs the private repository's
-  `.public-builder/config.json` `gate` commands in a throwaway copy of the checkout, installing every package folder from the second step on, and a
+  `.public-builder/config.json` `gate` commands in a throwaway copy of the checkout, installing every package folder from the second step on (not for a step that only parses, such as `bash -n`), and a
   package-manager step's folder (its submodules too, by its lockfile), and Bun or Go when the runner lacks it; 1800 s at
   most, and each command 600 s at most (config `gate_step_timeout_seconds`, 30 to 1700): a hung step ends with
   `== gate step TIMED OUT after Ns` and exit 124. A failure skips the recipe, the line says `phase=gate` and the sealed log says `== gate FAILED (exit N): <command>`.
