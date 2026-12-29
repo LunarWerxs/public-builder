@@ -438,11 +438,86 @@ except Exception: v=d
 print(min(d,max(10,v)))' "$SRC/.public-builder/config.json" "$MODE" 2>/dev/null)
     [[ "$RLIMIT" =~ ^[0-9]+$ ]] || RLIMIT=7800
     [ "$RLIMIT" -le $((8100 - GATE_S)) ] || RLIMIT=$((8100 - GATE_S))
+    # --- automatic fleet-wide Rust build cache (cargo-fast) ---------------------------------------------------------
+    # Non-fatal opt-out via PB_NO_RUST_FAST=1. Gives every Rust repo a shared content-addressed cache
+    # (including bin, proc-macro, cdylib, and build-script outputs) on Backblaze B2 / S3 with zero recipe edits.
+    RUST_FAST_ENV=(); CF_ACTIVE=0; CF_BIN=""; CF_CAS="$WORK/cargo-fast-cas"; CF_STATS="$WORK/cf-stats.log"
+    CF_RESTORE_S=0; CF_SAVE_S=0; CF_EXE=""; [ "$FAMILY" = windows ] && CF_EXE=".exe"
+    if [ -z "${PB_NO_RUST_FAST:-}" ] && { [ -f "$SRC/Cargo.toml" ] || [ -f "$SRC/app/Cargo.toml" ]; } \
+       && [ -f "$HERE/scripts/cargo-fast/Cargo.toml" ] && [ "${#CACHE_ENV[@]}" -gt 0 ]; then
+      CF_CARGO="$(command -v cargo 2>/dev/null || true)"
+      if [ -z "$CF_CARGO" ] && [ -x "${USERPROFILE:-$HOME}/.cargo/bin/cargo$CF_EXE" ]; then
+        CF_CARGO="${USERPROFILE:-$HOME}/.cargo/bin/cargo$CF_EXE"
+      fi
+      if [ -z "$CF_CARGO" ]; then
+        echo "== rust-fast: skipped (cargo not installed yet on runner)"
+      else
+        CF_VER="$(cat "$HERE/scripts/cargo-fast/Cargo.toml" "$HERE/scripts/cargo-fast/src/"*.rs 2>/dev/null | sha256sum | cut -c1-12)"
+        CF_BIN_DIR="$WORK/cf-bin"; CF_BIN="$CF_BIN_DIR/cargo-fast$CF_EXE"
+        mkdir -p "$CF_BIN_DIR" "$CF_CAS"
+        if ! env "${CACHE_ENV[@]}" PB_LIB="$HERE/scripts/lib" PB_WORK="$PB_WORK" \
+             bash -c '. "$PB_LIB/pb.sh"; pb_cache_restore cargo-fast-bin "$1" "$2"' _ "${OS_IN}-${CF_VER}" "$CF_BIN_DIR" >/dev/null 2>&1 \
+           || [ ! -x "$CF_BIN" ]; then
+          echo "== rust-fast: building cargo-fast ($CF_VER)"
+          if CARGO_TARGET_DIR="$WORK/cf-build" "$CF_CARGO" build --release --quiet --manifest-path "$HERE/scripts/cargo-fast/Cargo.toml" >/dev/null 2>&1 \
+             && cp "$WORK/cf-build/release/cargo-fast$CF_EXE" "$CF_BIN" && chmod +x "$CF_BIN"; then
+            env "${CACHE_ENV[@]}" PB_LIB="$HERE/scripts/lib" PB_WORK="$PB_WORK" \
+              bash -c '. "$PB_LIB/pb.sh"; pb_cache_save cargo-fast-bin "$1" "$2"' _ "${OS_IN}-${CF_VER}" "$CF_BIN_DIR" >/dev/null 2>&1 || true
+          fi
+          rm -rf "$WORK/cf-build"
+        fi
+        if [ -x "$CF_BIN" ]; then
+          cf_t0=$SECONDS
+          if env "${CACHE_ENV[@]}" PB_LIB="$HERE/scripts/lib" PB_WORK="$PB_WORK" \
+             bash -c '. "$PB_LIB/pb.sh"; pb_cache_restore cargo-fast-cas "$1" "$2"' _ "v1-${MODE:-default}" "$CF_CAS" >/dev/null 2>&1; then
+            echo "== rust-fast: cas restore hit (v1-${MODE:-default})"
+          else
+            echo "== rust-fast: cas restore miss (v1-${MODE:-default})"
+          fi
+          CF_RESTORE_S=$((SECONDS - cf_t0))
+          RUST_FAST_ENV=(
+            RUSTC_WRAPPER="$(np "$CF_BIN")"
+            CARGO_FAST_CAS_DIR="$(np "$CF_CAS")"
+            CARGO_FAST_MAX_GB=2
+            CARGO_FAST_STATS_FILE="$(np "$CF_STATS")"
+            CARGO_INCREMENTAL=0
+          )
+          if [ "$RELEASE" != yes ]; then
+            RUST_FAST_ENV+=(CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only)
+          fi
+          if [ "$FAMILY" = windows ] && [ "$OS_IN" = windows-2025 ] && [ -x "/c/Program Files/LLVM/bin/lld-link.exe" ]; then
+            RUST_FAST_ENV+=(CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="C:/Program Files/LLVM/bin/lld-link.exe")
+          fi
+          CF_ACTIVE=1
+        else
+          echo "== rust-fast: skipped (cargo-fast build failed)"
+        fi
+      fi
+    fi
+
     limited "$RLIMIT" "$SRC" env "${SCRUB[@]}" \
-        ${CACHE_ENV[@]+"${CACHE_ENV[@]}"} ${RELEASE_ENV[@]+"${RELEASE_ENV[@]}"} "${LIB_ENV[@]}" \
+        ${CACHE_ENV[@]+"${CACHE_ENV[@]}"} ${RUST_FAST_ENV[@]+"${RUST_FAST_ENV[@]}"} ${RELEASE_ENV[@]+"${RELEASE_ENV[@]}"} "${LIB_ENV[@]}" \
         ${SECRET_ENV[@]+"${SECRET_ENV[@]}"} \
         bash "$RECIPE"
     echo "== recipe exit $CODE"
+
+    if [ "$CF_ACTIVE" = 1 ]; then
+      CF_HITS=0; CF_MISSES=0
+      if [ -f "$CF_STATS" ]; then
+        CF_HITS="$(grep -c '^HIT ' "$CF_STATS" 2>/dev/null || true)"
+        CF_MISSES="$(grep -c '^MISS ' "$CF_STATS" 2>/dev/null || true)"
+      fi
+      CF_TOTAL=$((CF_HITS + CF_MISSES))
+      CF_PCT=0; [ "$CF_TOTAL" -gt 0 ] && CF_PCT=$((CF_HITS * 100 / CF_TOTAL))
+      if [ "$CF_MISSES" -gt 0 ] && [ -d "$CF_CAS" ]; then
+        cf_s0=$SECONDS
+        CARGO_FAST_CAS_DIR="$(np "$CF_CAS")" CARGO_FAST_MAX_GB=2 "$CF_BIN" cache-prune >/dev/null 2>&1 || true
+        env "${CACHE_ENV[@]}" PB_LIB="$HERE/scripts/lib" PB_WORK="$PB_WORK" \
+          bash -c '. "$PB_LIB/pb.sh"; pb_cache_save cargo-fast-cas "$1" "$2"' _ "v1-${MODE:-default}" "$CF_CAS" >/dev/null 2>&1 || true
+        CF_SAVE_S=$((SECONDS - cf_s0))
+      fi
+      echo "== rust-fast: hits=$CF_HITS misses=$CF_MISSES (${CF_PCT}%), restore=${CF_RESTORE_S}s save=${CF_SAVE_S}s"
+    fi
   fi
 fi
 mark recipe
