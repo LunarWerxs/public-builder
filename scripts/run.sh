@@ -441,6 +441,7 @@ print(min(d,max(10,v)))' "$SRC/.public-builder/config.json" "$MODE" 2>/dev/null)
     # --- automatic fleet-wide Rust build cache (cargo-fast) ---------------------------------------------------------
     # Non-fatal opt-out via PB_NO_RUST_FAST=1. Gives every Rust repo a shared content-addressed cache
     # (including bin, proc-macro, cdylib, and build-script outputs) on Backblaze B2 / S3 with zero recipe edits.
+    cf_np() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
     RUST_FAST_ENV=(); CF_ACTIVE=0; CF_BIN=""; CF_CAS="$WORK/cargo-fast-cas"; CF_STATS="$WORK/cf-stats.log"
     CF_RESTORE_S=0; CF_SAVE_S=0; CF_EXE=""; [ "$FAMILY" = windows ] && CF_EXE=".exe"
     if [ -z "${PB_NO_RUST_FAST:-}" ] && { [ -f "$SRC/Cargo.toml" ] || [ -f "$SRC/app/Cargo.toml" ]; } \
@@ -476,10 +477,10 @@ print(min(d,max(10,v)))' "$SRC/.public-builder/config.json" "$MODE" 2>/dev/null)
           fi
           CF_RESTORE_S=$((SECONDS - cf_t0))
           RUST_FAST_ENV=(
-            RUSTC_WRAPPER="$(np "$CF_BIN")"
-            CARGO_FAST_CAS_DIR="$(np "$CF_CAS")"
+            RUSTC_WRAPPER="$(cf_np "$CF_BIN")"
+            CARGO_FAST_CAS_DIR="$(cf_np "$CF_CAS")"
             CARGO_FAST_MAX_GB=2
-            CARGO_FAST_STATS_FILE="$(np "$CF_STATS")"
+            CARGO_FAST_STATS_FILE="$(cf_np "$CF_STATS")"
             CARGO_INCREMENTAL=0
           )
           if [ "$RELEASE" != yes ]; then
@@ -511,7 +512,7 @@ print(min(d,max(10,v)))' "$SRC/.public-builder/config.json" "$MODE" 2>/dev/null)
       CF_PCT=0; [ "$CF_TOTAL" -gt 0 ] && CF_PCT=$((CF_HITS * 100 / CF_TOTAL))
       if [ "$CF_MISSES" -gt 0 ] && [ -d "$CF_CAS" ]; then
         cf_s0=$SECONDS
-        CARGO_FAST_CAS_DIR="$(np "$CF_CAS")" CARGO_FAST_MAX_GB=2 "$CF_BIN" cache-prune >/dev/null 2>&1 || true
+        CARGO_FAST_CAS_DIR="$(cf_np "$CF_CAS")" CARGO_FAST_MAX_GB=2 "$CF_BIN" cache-prune >/dev/null 2>&1 || true
         env "${CACHE_ENV[@]}" PB_LIB="$HERE/scripts/lib" PB_WORK="$PB_WORK" \
           bash -c '. "$PB_LIB/pb.sh"; pb_cache_save cargo-fast-cas "$1" "$2"' _ "v1-${MODE:-default}" "$CF_CAS" >/dev/null 2>&1 || true
         CF_SAVE_S=$((SECONDS - cf_s0))
