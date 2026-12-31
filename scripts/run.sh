@@ -788,9 +788,9 @@ SHIPPED=no
 STORE_ERR=seal
 if seal "$LOG" "$WORK/ship/log.pbenc"; then
   # Both at once. The store's result says whether the log can be read; the bucket's copy is kept beside it.
-  { store "$WORK"/ship/*.pbenc; echo "$STORE_ERR" >"$WORK/store.err"; } &
+  { store "$WORK"/ship/*.pbenc; echo "$STORE_ERR" >"$WORK/store.err"; } & store_pid=$!   # ship starts others of its own
   ship && SHIPPED=ok
-  wait $!; STORE_ERR=$(cat "$WORK/store.err" 2>/dev/null || echo other)
+  wait "$store_pid"; STORE_ERR=$(cat "$WORK/store.err" 2>/dev/null || echo other)
   [ -n "$STORE_ERR" ] || SHIPPED=ok
 fi
 T=$(perl -e "printf '%.0f', $(now)-$T0")
